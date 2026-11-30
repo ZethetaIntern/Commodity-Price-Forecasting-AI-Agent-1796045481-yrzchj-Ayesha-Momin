@@ -1,0 +1,299 @@
+/*
+================================================================================
+COMMODITY PRICE FORECASTING AI AGENT - ENTERPRISE DAX LIBRARY
+================================================================================
+Author: Chief Quantitative Analyst | Argentum Capital Management
+Dataset: ZeTheta Silver Commodity Market Data (2000 - 2025)
+Star Schema Fact Tables: Fact_SilverDaily, Fact_MacroMonthly, Fact_Futures, 
+                         Fact_Sentiment, Dim_SupplyDemand, Dim_Date
+================================================================================
+*/
+
+-- -----------------------------------------------------------------------------
+-- 1. CORE PRICE & VOLUME ANALYTICS MEASURES
+-- -----------------------------------------------------------------------------
+
+// Volume-Weighted Average Price (VWAP)
+VWAP Measure = 
+DIVIDE(
+    SUMX(
+        Fact_SilverDaily, 
+        Fact_SilverDaily[VWAP] * Fact_SilverDaily[Volume]
+    ),
+    SUM(Fact_SilverDaily[Volume])
+)
+
+// Rolling 20-Day Annualised Volatility
+Rolling Volatility 20D = 
+VAR CurrentDate = MAX(Fact_SilverDaily[Date])
+VAR Last20Days = 
+    FILTER(
+        ALL(Fact_SilverDaily),
+        Fact_SilverDaily[Date] <= CurrentDate &&
+        Fact_SilverDaily[Date] > CurrentDate - 28 -- approx 20 trading days
+    )
+VAR StdDev = 
+    CALCULATE(
+        STDEV.P(Fact_SilverDaily[Log_Returns]),
+        Last20Days
+    )
+RETURN
+StdDev * SQRT(252) -- Annualise to 252 trading days
+
+// 14-Period Relative Strength Index (RSI)
+RSI 14 = 
+VAR CurrentDate = MAX(Fact_SilverDaily[Date])
+VAR Last14Days = 
+    TOPN(
+        14,
+        FILTER(ALL(Fact_SilverDaily), Fact_SilverDaily[Date] <= CurrentDate),
+        Fact_SilverDaily[Date], 
+        DESC
+    )
+VAR AvgGain = 
+    CALCULATE(
+        AVERAGEX(
+            FILTER(Last14Days, Fact_SilverDaily[Dollar_Change] > 0),
+            Fact_SilverDaily[Dollar_Change]
+        )
+    )
+VAR AvgLoss = 
+    CALCULATE(
+        AVERAGEX(
+            FILTER(Last14Days, Fact_SilverDaily[Dollar_Change] < 0),
+            ABS(Fact_SilverDaily[Dollar_Change])
+        )
+    )
+VAR RS = DIVIDE(AvgGain, AvgLoss, 0)
+RETURN
+IF(ISBLANK(RS), 50, 100 - DIVIDE(100, 1 + RS))
+
+// Average True Range (ATR 14)
+ATR 14 = 
+VAR CurrentDate = MAX(Fact_SilverDaily[Date])
+VAR Last14Days = 
+    TOPN(
+        14,
+        FILTER(ALL(Fact_SilverDaily), Fact_SilverDaily[Date] <= CurrentDate),
+        Fact_SilverDaily[Date], 
+        DESC
+    )
+RETURN
+CALCULATE(AVERAGEX(Last14Days, Fact_SilverDaily[Intraday_Range]))
+
+-- -----------------------------------------------------------------------------
+-- 2. PORTFOLIO RISK & DRAWDOWN MEASURES
+-- -----------------------------------------------------------------------------
+
+// Maximum Drawdown across filtered timeline
+Max Drawdown = 
+VAR PriceTable = 
+    ADDCOLUMNS(
+        Fact_SilverDaily,
+        "RunningMax",
+        CALCULATE(
+            MAX(Fact_SilverDaily[Close]),
+            FILTER(
+                ALL(Fact_SilverDaily),
+                Fact_SilverDaily[Date] <= EARLIER(Fact_SilverDaily[Date])
+            )
+        )
+    )
+VAR DrawdownTable = 
+    ADDCOLUMNS(
+        PriceTable,
+        "Drawdown",
+        DIVIDE([Close] - [RunningMax], [RunningMax])
+    )
+RETURN
+MINX(DrawdownTable, [Drawdown])
+
+// Annualised Sharpe Ratio (Risk-Free Rate = 5.0% p.a.)
+Sharpe Ratio = 
+VAR AvgReturn = AVERAGE(Fact_SilverDaily[Returns_Pct]) / 100
+VAR StdReturn = STDEV.P(Fact_SilverDaily[Returns_Pct]) / 100
+VAR RiskFreeDaily = 0.05 / 252 -- Daily 5% risk free rate
+VAR ExcessReturn = AvgReturn - RiskFreeDaily
+RETURN
+DIVIDE(ExcessReturn, StdReturn) * SQRT(252)
+
+// Annualised Sortino Ratio (Penalises only downside returns)
+Sortino Ratio = 
+VAR AvgReturn = AVERAGE(Fact_SilverDaily[Returns_Pct]) / 100
+VAR RiskFreeDaily = 0.05 / 252
+VAR DownsideReturns = 
+    FILTER(
+        Fact_SilverDaily,
+        Fact_SilverDaily[Returns_Pct] < 0
+    )
+VAR DownsideStd = 
+    CALCULATE(
+        STDEV.P(Fact_SilverDaily[Returns_Pct]),
+        DownsideReturns
+    ) / 100
+RETURN
+DIVIDE(AvgReturn - RiskFreeDaily, DownsideStd) * SQRT(252)
+
+// 1-Day Parametric Value at Risk (95% Confidence)
+VaR 95 Percent 1D = 
+VAR MeanRet = AVERAGE(Fact_SilverDaily[Returns_Pct]) / 100
+VAR VolDaily = STDEV.P(Fact_SilverDaily[Returns_Pct]) / 100
+RETURN
+-(MeanRet - 1.645 * VolDaily)
+
+// 1-Day Parametric Value at Risk (99% Confidence)
+VaR 99 Percent 1D = 
+VAR MeanRet = AVERAGE(Fact_SilverDaily[Returns_Pct]) / 100
+VAR VolDaily = STDEV.P(Fact_SilverDaily[Returns_Pct]) / 100
+RETURN
+-(MeanRet - 2.326 * VolDaily)
+
+-- -----------------------------------------------------------------------------
+-- 3. CROSS-DATASET & MACROECONOMIC ANALYTICS
+-- -----------------------------------------------------------------------------
+
+// Rolling 60-Day Silver-Gold Correlation
+Silver Gold Correlation 60D = 
+VAR CurrentDate = MAX(Fact_SilverDaily[Date])
+VAR PeriodData = 
+    FILTER(
+        ALL(Fact_MacroMonthly),
+        Fact_MacroMonthly[Date] <= CurrentDate &&
+        Fact_MacroMonthly[Date] > CurrentDate - 90
+    )
+VAR AvgSilver = AVERAGEX(PeriodData, Fact_MacroMonthly[Silver_Price_USD])
+VAR AvgGold   = AVERAGEX(PeriodData, Fact_MacroMonthly[Gold_Price_USD])
+VAR Covariance = 
+    AVERAGEX(
+        PeriodData,
+        (Fact_MacroMonthly[Silver_Price_USD] - AvgSilver) *
+        (Fact_MacroMonthly[Gold_Price_USD] - AvgGold)
+    )
+VAR StdSilver = STDEV.P(Fact_MacroMonthly[Silver_Price_USD])
+VAR StdGold   = STDEV.P(Fact_MacroMonthly[Gold_Price_USD])
+RETURN
+DIVIDE(Covariance, StdSilver * StdGold)
+
+// Annual Physical Supply-Demand Balance Impact Signal
+Supply Demand Signal = 
+VAR CurrentYear = YEAR(MAX(Fact_SilverDaily[Date]))
+VAR Balance = 
+    CALCULATE(
+        SUM(Dim_SupplyDemand[Supply_Demand_Balance_MOz]),
+        Dim_SupplyDemand[Year] = CurrentYear
+    )
+RETURN
+SWITCH(
+    TRUE(),
+    Balance > 50,  "Surplus: Bearish Supply Signal",
+    Balance > 0,   "Slight Surplus: Neutral",
+    Balance > -50, "Slight Deficit: Mildly Bullish",
+    "Significant Deficit: Bullish Supply Signal"
+)
+
+// Real Interest Rate (Fed Funds Rate minus CPI YoY %)
+Real Interest Rate = 
+VAR LatestMacro = TOPN(1, Fact_MacroMonthly, Fact_MacroMonthly[Date], DESC)
+RETURN
+CALCULATE(
+    MAX(Fact_MacroMonthly[Fed_Funds_Rate]) - MAX(Fact_MacroMonthly[US_CPI_YoY_Pct]),
+    LatestMacro
+)
+
+// MCX Silver Reference Price in INR per Kilogram
+MCX Silver INR Per Kg = 
+VAR LatestDaily = MAX(Fact_SilverDaily[Close])
+VAR LatestUSDINR = 
+    CALCULATE(
+        MAX(Fact_MacroMonthly[USD_INR]),
+        TOPN(1, Fact_MacroMonthly, Fact_MacroMonthly[Date], DESC)
+    )
+RETURN
+LatestDaily * LatestUSDINR * 32.1507 -- 32.1507 troy ounces per kilogram
+
+-- -----------------------------------------------------------------------------
+-- 4. FUTURES TERM STRUCTURE & SENTIMENT MEASURES
+-- -----------------------------------------------------------------------------
+
+// COMEX Futures 1M Basis (Futures Settlement minus Spot)
+Futures Basis 1M = 
+VAR Spot = MAX(Fact_Futures[Spot_Price])
+VAR Futures1M = 
+    CALCULATE(
+        MAX(Fact_Futures[Futures_Price]),
+        Fact_Futures[Months_To_Expiry] = 1
+    )
+RETURN
+Futures1M - Spot
+
+// COMEX Term Structure Slope: (12M Futures - 1M Futures) / Spot
+Term Structure Slope = 
+VAR Spot = MAX(Fact_Futures[Spot_Price])
+VAR F1M = CALCULATE(MAX(Fact_Futures[Futures_Price]), Fact_Futures[Months_To_Expiry] = 1)
+VAR F12M = CALCULATE(MAX(Fact_Futures[Futures_Price]), Fact_Futures[Months_To_Expiry] = 12)
+RETURN
+DIVIDE(F12M - F1M, Spot, 0)
+
+// CFTC Commitments of Traders (COT) Normalized Index (3-Year Range)
+COT Index Normalised = 
+VAR CurrentNetLong = MAX(Fact_Sentiment[CFTC_NonCommercial_Net])
+VAR MinNetLong3Y = 
+    CALCULATE(
+        MIN(Fact_Sentiment[CFTC_NonCommercial_Net]),
+        DATESINPERIOD(Fact_Sentiment[Week_Ending], MAX(Fact_Sentiment[Week_Ending]), -3, YEAR)
+    )
+VAR MaxNetLong3Y = 
+    CALCULATE(
+        MAX(Fact_Sentiment[CFTC_NonCommercial_Net]),
+        DATESINPERIOD(Fact_Sentiment[Week_Ending], MAX(Fact_Sentiment[Week_Ending]), -3, YEAR)
+    )
+RETURN
+DIVIDE(CurrentNetLong - MinNetLong3Y, MaxNetLong3Y - MinNetLong3Y, 0.5)
+
+// CFTC Extreme Speculative Positioning Alert
+COT Extremes Alert = 
+VAR CotVal = [COT Index Normalised]
+RETURN
+SWITCH(
+    TRUE(),
+    CotVal >= 0.90, "EXTREME BULLISH SPECULATION (Contrarian Sell Alert)",
+    CotVal <= 0.10, "EXTREME BEARISH SPECULATION (Contrarian Buy Alert)",
+    "POSITIONING NEUTRAL"
+)
+
+-- -----------------------------------------------------------------------------
+-- 5. MACHINE LEARNING & WHAT-IF STRESS TESTING MEASURES
+-- -----------------------------------------------------------------------------
+
+// Model Forecast Mean Absolute Percentage Error (MAPE)
+Ensemble Forecast MAPE = 
+AVERAGEX(
+    Fact_SilverDaily,
+    DIVIDE(ABS(Fact_SilverDaily[Close] - Fact_SilverDaily[Ensemble_Pred]), Fact_SilverDaily[Close])
+) * 100
+
+// Directional Hit Ratio
+Directional Hit Rate % = 
+VAR TotalPredictions = COUNTROWS(FILTER(Fact_SilverDaily, NOT(ISBLANK(Fact_SilverDaily[Ensemble_Pred]))))
+VAR CorrectPredictions = 
+    COUNTROWS(
+        FILTER(
+            Fact_SilverDaily,
+            SIGN(Fact_SilverDaily[Target_Next_Close] - Fact_SilverDaily[Close]) = 
+            SIGN(Fact_SilverDaily[Ensemble_Pred] - Fact_SilverDaily[Close])
+        )
+    )
+RETURN
+DIVIDE(CorrectPredictions, TotalPredictions) * 100
+
+// What-If Parameter: Simulated Fed Rate Hike Impact
+WhatIf Fed Rate Price Impact = 
+VAR HikeBps = [Fed Rate Hike WhatIf Parameter Value] -- User Slicer (e.g. +100 bps)
+VAR SensitivityPer100Bps = -0.062 -- Historical sensitivity: -6.2% per 100 bps hike
+VAR CurrentClose = MAX(Fact_SilverDaily[Close])
+RETURN
+CurrentClose * (1 + (HikeBps / 100) * SensitivityPer100Bps)
+
+// What-If Parameter: COVID-19 Liquidity Shock Replication (-35% Crash)
+COVID Shock Stress Test Value = 
+MAX(Fact_SilverDaily[Close]) * (1 - 0.35)

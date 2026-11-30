@@ -1,0 +1,39 @@
+{
+    "inverse_rmse_weights": {
+        "arima": 0.23052728217718577,
+        "prophet": 0.23876039351700573,
+        "lstm": 0.2611441629219051,
+        "xgboost": 0.2695681613839033
+    },
+    "regime_weights": {
+        "Low Volatility": {
+            "arima": 0.35,
+            "prophet": 0.25,
+            "lstm": 0.2,
+            "xgboost": 0.2
+        },
+        "Normal": {
+            "arima": 0.15,
+            "prophet": 0.2,
+            "lstm": 0.35,
+            "xgboost": 0.3
+        },
+        "High Volatility": {
+            "arima": 0.25,
+            "prophet": 0.25,
+            "lstm": 0.2,
+            "xgboost": 0.3
+        },
+        "Crisis": {
+            "arima": 0.1,
+            "prophet": 0.4,
+            "lstm": 0.1,
+            "xgboost": 0.4
+        }
+    },
+    "arima_order": [
+        1,
+        1,
+        0
+    ]
+}

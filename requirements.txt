@@ -1,0 +1,31 @@
+# Commodity Price Forecasting AI Agent Dependencies
+# Python 3.10+ compatible
+
+# Core Scientific & Data Processing
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.12.0
+pyarrow>=15.0.0
+
+# Machine Learning & Explainability
+scikit-learn>=1.4.0
+xgboost>=2.0.0
+shap>=0.44.0
+
+# Interactive Dashboard & Web Apps
+streamlit>=1.32.0
+plotly>=5.19.0
+matplotlib>=3.8.0
+seaborn>=0.13.0
+
+# Enterprise Reporting & Handover Deliverables
+python-pptx>=0.6.21
+reportlab>=4.1.0
+openpyxl>=3.1.2
+xlsxwriter>=3.1.9
+pypdf>=4.0.0
+
+# Financial Data APIs & Utilities
+yfinance>=0.2.36
+requests>=2.31.0
+tqdm>=4.66.0
